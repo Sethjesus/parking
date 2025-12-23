@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EMS 虛擬展示系統（GitHub Demo）</title>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+<style>
+body{margin:0;font-family:system-ui;background:#0b1220;color:#e5e7eb}
+header{padding:20px;background:#020617}
+h1{margin:0;font-size:24px}
+.sub{font-size:12px;opacity:.7}
+
+.wrap{padding:20px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
+
+.card{
+  background:#020617;
+  border-radius:14px;
+  padding:14px;
+  border:1px solid rgba(255,255,255,.08)
+}
+.card h3{margin:0 0 10px;font-size:13px;color:#93c5fd}
+.big{font-size:28px;font-weight:900}
+
+.badge{padding:4px 10px;border-radius:999px;font-size:12px}
+.open{background:#14532d}
+.closed{background:#7f1d1d}
+
+video{width:100%;max-height:320px;border-radius:12px;background:#000}
+button{padding:6px 12px;border-radius:8px;border:none;background:#1e40af;color:#fff;cursor:pointer}
+
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{padding:8px;border-bottom:1px solid rgba(255,255,255,.1)}
+
+footer{text-align:right;padding:10px;font-size:12px;opacity:.6}
+</style>
+</head>
+
+<body>
+<header>
+  <h1>EMS 虛擬展示系統</h1>
+  <div class="sub">Static Demo · GitHub Pages · No Backend</div>
+</header>
+
+<div class="wrap">
+
+<!-- KPI -->
+<div class="grid">
+  <div class="card"><h3>CO₂ (ppm)</h3><div id="co2" class="big">--</div></div>
+  <div class="card"><h3>PM2.5</h3><div id="pm25" class="big">--</div></div>
+  <div class="card"><h3>即時用電 (kWh)</h3><div id="kwh" class="big">--</div></div>
+  <div class="card"><h3>即時碳排 (kgCO₂e)</h3><div id="carbon" class="big">--</div></div>
+</div>
+
+<!-- Chargers / Gate -->
+<div class="grid">
+  <div class="card">
+    <h3>充電樁用電</h3>
+    <div id="chargers"></div>
+  </div>
+  <div class="card">
+    <h3>Gate 狀態</h3>
+    入口：<span id="gateIn" class="badge closed">關閉</span><br><br>
+    出口：<span id="gateOut" class="badge closed">關閉</span>
+  </div>
+</div>
+
+<!-- Camera -->
+<div class="grid">
+  <div class="card" style="grid-column:1/-1">
+    <h3>Gate Camera（Demo）</h3>
+    <video id="cam" autoplay playsinline></video><br><br>
+    <button onclick="startCam('user')">前鏡頭</button>
+    <button onclick="startCam('environment')">後鏡頭</button>
+    <button onclick="stopCam()">停止</button>
+  </div>
+</div>
+
+<!-- Plate log -->
+<div class="grid">
+  <div class="card" style="grid-column:1/-1">
+    <h3>車牌進出紀錄（模擬）</h3>
+    <table>
+      <thead><tr><th>時間</th><th>方向</th><th>車牌</th></tr></thead>
+      <tbody id="plates"></tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Charts -->
+<div class="grid">
+  <div class="card"><h3>每日用電 / 碳排</h3><canvas id="daily"></canvas></div>
+  <div class="card"><h3>每週用電 / 碳排</h3><canvas id="weekly"></canvas></div>
+  <div class="card"><h3>每月用電 / 碳排</h3><canvas id="monthly"></canvas></div>
+  <div class="card"><h3>累積用電</h3><canvas id="total"></canvas></div>
+  <div class="card"><h3>充電樁即時</h3><canvas id="chargerChart"></canvas></div>
+  <div class="card"><h3>Gate 進出比例</h3><canvas id="gateChart"></canvas></div>
+</div>
+
+</div>
+
+<footer>EMS Virtual Demo · ESG / Parking / EV</footer>
+
+<script>
+let charts={},camStream=null;
+
+// Camera
+function startCam(f){stopCam();navigator.mediaDevices.getUserMedia({video:{facingMode:f}})
+.then(s=>{cam.srcObject=s;camStream=s})}
+function stopCam(){if(camStream){camStream.getTracks().forEach(t=>t.stop());camStream=null}}
+
+// Utils
+const rnd=(a,b)=>+(Math.random()*(b-a)+a).toFixed(2);
+const plate=()=>String.fromCharCode(65+rnd(0,25))+
+Math.floor(1000+rnd(0,8999));
+
+// Charts
+function bar(id,l,a,b){
+  if(charts[id])charts[id].destroy();
+  charts[id]=new Chart(id,{type:"bar",data:{labels:l,datasets:[
+    {label:"kWh",data:a,backgroundColor:"#38bdf8"},
+    {label:"Carbon",data:b,backgroundColor:"#22c55e"}]}});
+}
+function line(id,l,d){
+  if(charts[id])charts[id].destroy();
+  charts[id]=new Chart(id,{type:"line",data:{labels:l,datasets:[
+    {label:"kWh",data:d,borderColor:"#38bdf8"}]}});
+}
+function single(id,l,d,t="bar"){
+  if(charts[id])charts[id].destroy();
+  charts[id]=new Chart(id,{type:t,data:{labels:l,datasets:[
+    {data:d,backgroundColor:["#22c55e","#38bdf8","#f59e0b","#ef4444"]}]},
+    options:{plugins:{legend:{display:false}}}});
+}
+
+// Fake engine
+let day=1,platesLog=[];
+function tick(){
+  const A=rnd(.1,.3),B=rnd(.1,.25),C=rnd(.1,.25),D=rnd(.1,.3);
+  const kwh=A+B+C+D+rnd(.05,.15);
+  const carbon=+(kwh*.502).toFixed(3);
+
+  co2.textContent=Math.floor(rnd(420,950));
+  pm25.textContent=rnd(5,35);
+  kwhEl.textContent=kwh.toFixed(3);
+  carbonEl.textContent=carbon;
+
+  chargers.innerHTML=`A:${A} B:${B} C:${C} D:${D}`;
+
+  const inOpen=Math.random()>.5,outOpen=Math.random()>.5;
+  gateIn.className="badge "+(inOpen?"open":"closed");
+  gateIn.textContent=inOpen?"開啟":"關閉";
+  gateOut.className="badge "+(outOpen?"open":"closed");
+  gateOut.textContent=outOpen?"開啟":"關閉";
+
+  if(Math.random()>.6){
+    platesLog.unshift({ts:new Date().toLocaleTimeString(),dir:Math.random()>.5?"進":"出",p:plate()});
+    platesLog=platesLog.slice(0,6);
+    plates.innerHTML=platesLog.map(x=>`<tr><td>${x.ts}</td><td>${x.dir}</td><td>${x.p}</td></tr>`).join("");
+  }
+
+  bar("daily",[day],[kwh],[carbon]);
+  bar("weekly",["W1","W2","W3"],[10,22,30],[5,11,15]);
+  bar("monthly",["10","11","12"],[120,160,210],[60,80,105]);
+  line("total",[1,2,3,4,5],[10,30,55,80,120]);
+  single("chargerChart",["A","B","C","D"],[A,B,C,D]);
+  single("gateChart",["進","出"],[rnd(10,40),rnd(10,40)],"doughnut");
+
+  day++;
+}
+const kwhEl=document.getElementById("kwh");
+const carbonEl=document.getElementById("carbon");
+setInterval(tick,3000);
+tick();
+</script>
+
+</body>
+</html>
